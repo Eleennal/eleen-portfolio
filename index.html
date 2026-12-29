@@ -69,10 +69,26 @@
 // 空路径使用内置示例。数组顺序就是桶里的编号；空数组 = 空桶。
 const WORKS = {
   long: [
-    { title:'Bitget热点营销活动动效', cover:'', images:[] },
-    { title:'Kcex知识板块动效海报', cover:'', images:[] },
-    { title:"Helen's 800家店庆活动宣发动图", cover:'', images:[] },
-    { title:'Gate Web3 Startup 活动参与流程动图', cover:'', images:[] }
+    {
+      title: 'Bitget热点营销活动动效',
+      cover: './assets/long-01.webp',
+      video: './assets/long-01.mp4'
+    },
+    {
+      title: 'Kcex知识板块动效海报',
+      cover: './assets/long-02.webp',
+      video: './assets/long-02.mp4'
+    },
+    {
+      title: "Helen's 800家店庆活动宣发动图",
+      cover: './assets/long-03.webp',
+      video: './assets/long-03.mp4'
+    },
+    {
+      title: 'Gate Web3 Startup 活动参与流程动图',
+      cover: './assets/long-04.webp',
+      video: './assets/long-04.mp4'
+    }
   ],
 
   video: [
@@ -109,9 +125,21 @@ const WORKS = {
   ],
 
   gallery: [
-    { title:'Lotus品牌动效视频 01', cover:'', images:[] },
-    { title:'Lotus品牌动效视频 02', cover:'', images:[] },
-    { title:'come soon', cover:'', images:[] }
+    {
+      title: 'Lotus品牌动效视频 01',
+      cover: './assets/gallery-01.webp',
+      video: './assets/gallery-01.mp4'
+    },
+    {
+      title: 'Lotus品牌动效视频 02',
+      cover: './assets/gallery-02.webp',
+      video: './assets/gallery-02.mp4'
+    },
+    {
+      title: '视觉实验',
+      cover: './assets/gallery-03.webp',
+      video: './assets/gallery-03.mp4'
+    }
   ]
 };
 // 示例：
@@ -682,64 +710,63 @@ function start(T,gsap,C) {
     return img;
   }
 
-  function showMedia(p) {
-    const {b,n,title,work,images}=p;
-    $('title').textContent=title;
-    for (const attr of ['tabindex','role','aria-label']) media.removeAttribute(attr);
+function showMedia(p) {
+  const {title,work}=p;
 
-    if (b.type==='long') {
-      const stack=document.createElement('div');
-      const segments=images.length?images:[
-        p.coverURL,...[1,2,3,4].map(i=>artwork(b,title,n,i).toDataURL())
-      ];
-      segments.forEach((src,i)=>{
-        stack.append(previewImage(src,`${title} · 第 ${i+1} 段`,p.fallback));
-      });
-      media.tabIndex=0;
-      media.setAttribute('role','region');
-      media.setAttribute('aria-label',`${title}，向下滚动阅读`);
-      media.replaceChildren(stack);
-    } else if (b.type==='video') {
-      const v=document.createElement('video');
-      v.controls=true; v.playsInline=true; v.preload='none'; v.poster=p.coverURL;
-      v.setAttribute('aria-label',title);
-      v.onerror=()=>{
-        if (!media.contains(v)) return;
-        const message=document.createElement('p');
-        message.className='message';
-        message.textContent='视频无法加载。请检查文件路径或视频编码。';
-        media.replaceChildren(message);
-        $('close').focus();
-      };
-      media.replaceChildren(v);
-      v.src=work.video||VIDEO_DEMO;
-    } else {
-      const gallery=document.createElement('div');
-      gallery.className='gallery';
-      gallery.innerHTML=`<div class="slide"></div><div class="pager">
-        <button type="button" aria-label="上一张">←</button>
-        <span aria-live="polite"></span>
-        <button type="button" aria-label="下一张">→</button></div>`;
-      const slide=gallery.querySelector('.slide'),count=gallery.querySelector('span');
-      const [prev,next]=gallery.querySelectorAll('button');
-      const slides=images.length?images:[
-        p.coverURL,...[1,2].map(i=>artwork(b,title,n,i).toDataURL())
-      ];
-      let index=0;
-      function update() {
-        slide.replaceChildren(previewImage(slides[index],`${title} · 图 ${index+1}`,p.fallback));
-        count.textContent=`${index+1} / ${slides.length}`;
-      }
-      prev.onclick=()=>{index=(index+slides.length-1)%slides.length;update();};
-      next.onclick=()=>{index=(index+1)%slides.length;update();};
-      if (slides.length===1) prev.hidden=next.hidden=true;
-      update();
-      media.replaceChildren(gallery);
-    }
-    sheet.hidden=false; media.scrollTop=0;
-    gsap.fromTo(sheet,{opacity:0},{opacity:1,duration:time(.16)});
-    $('close').focus();
+  // 设置作品标题
+  $('title').textContent=title;
+
+  // 清理媒体容器的旧属性
+  for (const attr of ['tabindex','role','aria-label']) {
+    media.removeAttribute(attr);
   }
+
+  // 创建视频播放器
+  const v=document.createElement('video');
+
+  v.controls=true;
+  v.playsInline=true;
+  v.preload='metadata';
+  v.poster=p.coverURL;
+
+  v.setAttribute('aria-label',title);
+
+  // 视频加载失败时显示提示
+  v.onerror=()=>{
+    if (!media.contains(v)) return;
+
+    const message=document.createElement('p');
+    message.className='message';
+    message.textContent='视频无法加载，请检查文件路径或视频编码。';
+
+    media.replaceChildren(message);
+    $('close').focus();
+  };
+
+  // 设置视频内容
+  if (work.video) {
+    v.src=work.video;
+    media.replaceChildren(v);
+  } else {
+    const message=document.createElement('p');
+    message.className='message';
+    message.textContent='该作品暂未设置视频。';
+
+    media.replaceChildren(message);
+  }
+
+  // 展开档案
+  sheet.hidden=false;
+  media.scrollTop=0;
+
+  gsap.fromTo(
+    sheet,
+    {opacity:0},
+    {opacity:1,duration:time(.16)}
+  );
+
+  $('close').focus();
+}
 
   addEventListener('keydown',e=>{
     if (e.key==='Escape'&&!busy) {
