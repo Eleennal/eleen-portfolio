@@ -1,0 +1,809 @@
+
+                        <!DOCTYPE html>
+                        <html lang="en">
+                        <head>
+                            <meta charset="UTF-8">
+                            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+							<style>
+								body {
+									background-color: white; /* Ensure the iframe has a white background */
+								}
+
+								
+							</style>
+                        </head>
+                        <body>
+                            <!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>纸团档案 / Paper Archive</title>
+<style>
+  * { box-sizing:border-box }
+  [hidden] { display:none!important }
+  body { margin:0; overflow:hidden; background:#bd2729; color:#211e19;
+    font:13px/1.4 system-ui,sans-serif }
+  body > canvas { position:fixed; inset:0; display:block }
+  header,footer { position:fixed; z-index:2; left:14px; right:14px; pointer-events:none }
+  header { top:12px; font-size:11px; font-weight:700; letter-spacing:.06em }
+  footer { bottom:14px; display:flex; gap:10px; align-items:center }
+  button { font:inherit; color:inherit; cursor:pointer; background:#eee9da;
+    border:1px solid #655d50; padding:5px 9px }
+  button:focus-visible { outline:2px solid #173d87; outline-offset:3px }
+  footer button { pointer-events:auto }
+  #labels { position:fixed; z-index:1; inset:0; pointer-events:none }
+  .tag { position:absolute; transform:translate(-50%,-50%) rotate(-2deg);
+    white-space:nowrap; pointer-events:auto; box-shadow:2px 2px #0002 }
+  .pick { border-radius:50%; min-width:28px; height:28px; padding:0 4px }
+  #sheet { position:fixed; z-index:3; left:50%; top:50%;
+    transform:translate(-50%,-50%); pointer-events:none }
+  #media { position:absolute; left:11%; top:28%; width:78%; height:44%;
+    overflow:auto; overscroll-behavior:contain; pointer-events:auto; background:#e9e5dc }
+  #media img,#media video { display:block; width:100% }
+  #media video { height:100%; object-fit:contain; background:#211f1c }
+  .gallery { height:100%; display:grid; grid-template-rows:minmax(0,1fr) auto }
+  .gallery img { height:100%; object-fit:contain }
+  .pager { display:flex; align-items:center; justify-content:space-between }
+  .message { margin:0; padding:8px }
+  #close { position:absolute; top:76%; right:11%; pointer-events:auto; white-space:nowrap }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden;
+    clip-path:inset(50%); white-space:nowrap }
+</style>
+</head>
+<body>
+<header>纸团档案 / PAPER ARCHIVE</header>
+<div id="labels"></div>
+<footer>
+  <button id="back" type="button" hidden>← 全部项目</button>
+  <span id="hint" role="status">正在加载 3D 场景…</span>
+</footer>
+<section id="sheet" role="dialog" aria-modal="true" aria-labelledby="title" hidden>
+  <h1 id="title" class="sr"></h1>
+  <button id="close" type="button">合上 ×</button>
+  <div id="media"></div>
+</section>
+
+<script type="module">
+// ── 换作品只改这里 ──────────────────────────────────────────────
+// 空路径使用内置示例。数组顺序就是桶里的编号；空数组 = 空桶。
+const WORKS = {
+  long: [
+    { title:'城市观察', cover:'', images:[] },
+    { title:'展览视觉', cover:'', images:[] }
+  ],
+  video: [
+    { title:'动态海报', cover:'', video:'' }
+  ],
+  gallery: [
+    { title:'品牌视觉', cover:'', images:[] },
+    { title:'摄影样张', cover:'', images:[] },
+    { title:'字体实验', cover:'', images:[] }
+  ]
+};
+// 示例：
+// { title:'城市观察', cover:'./assets/city-cover.webp', images:['./assets/city-long.webp'] }
+// { title:'动态海报', cover:'./assets/motion-cover.webp', video:'./assets/motion.mp4' }
+// { title:'品牌视觉', images:['./assets/brand-01.webp','./assets/brand-02.webp'] }
+
+const VIDEO_DEMO =
+  'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4';
+const $ = id => document.getElementById(id);
+
+try {
+  const [T,G,C] = await Promise.all([
+    import('https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js'),
+    import('https://cdn.jsdelivr.net/npm/gsap@3.12.5/+esm'),
+    import('https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js')
+  ]);
+  start(T,G.gsap ?? G.default,C);
+} catch (error) {
+  $('hint').textContent = '场景启动失败。请检查网络和浏览器的 WebGL 支持。';
+  console.error(error);
+}
+
+function start(T,gsap,C) {
+  const {lerp,smoothstep:S,degToRad,radToDeg} = T.MathUtils;
+  const W=2.55,H=3.65,R=.245,BASE=.10,RIM=1.35;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const time = s => reduced ? .01 : s;
+  const labels=$('labels'),sheet=$('sheet'),media=$('media');
+
+  const scene = new T.Scene();
+  scene.background = new T.Color('#bd2729');
+  const camera = new T.PerspectiveCamera(40,1,.1,60);
+  const renderer = new T.WebGLRenderer({antialias:true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = T.PCFSoftShadowMap;
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.02;
+  const canvas = renderer.domElement;
+  document.body.prepend(canvas);
+
+  scene.add(new T.HemisphereLight(0xfffdf9,0x85837b,1.07));
+  const sun = new T.DirectionalLight(0xfffaf3,2.35);
+  sun.position.set(-4,7,3);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048,2048);
+  Object.assign(sun.shadow.camera,{left:-6,right:6,top:6,bottom:-6,near:.4,far:20});
+  sun.shadow.bias=-.00009;
+  sun.shadow.normalBias=.003;
+  scene.add(sun);
+
+  const floor = new T.Mesh(new T.PlaneGeometry(80,22),
+    new T.MeshStandardMaterial({color:'#aaa79e',roughness:1}));
+  floor.rotation.x = -Math.PI/2;
+  floor.position.z = 7;
+  floor.receiveShadow = true;
+  scene.add(floor);
+
+  const plastic = new T.MeshPhysicalMaterial({
+    color:'#dce7e7',transparent:true,opacity:.18,depthWrite:false,
+    side:T.DoubleSide,roughness:.28
+  });
+  const thick = plastic.clone();
+  thick.opacity=.30;
+  thick.roughness=.24;
+
+  // 圆角方桶。每个截面：[半宽、半深、高度、圆角半径]。
+  function shell(profile,mat,{loop=false,caps=false}={}) {
+    const vertices=[],indices=[],n=36;
+    for (const [x,z,y,r] of profile) {
+      for (let corner=0;corner<4;corner++) {
+        const cx=(corner===0||corner===3?1:-1)*(x-r);
+        const cz=(corner<2?1:-1)*(z-r);
+        for (let i=0;i<=8;i++) {
+          const a=corner*Math.PI/2+i*Math.PI/16;
+          vertices.push(cx+r*Math.cos(a),y,cz+r*Math.sin(a));
+        }
+      }
+    }
+    for (let j=0;j<profile.length-(loop?0:1);j++) {
+      for (let i=0;i<n;i++) {
+        const k=(i+1)%n,next=(j+1)%profile.length;
+        const a=j*n+i,b=j*n+k,c=next*n+k,d=next*n+i;
+        indices.push(a,d,b,b,d,c);
+      }
+    }
+    if (caps) {
+      for (const j of [0,profile.length-1]) {
+        const center=vertices.length/3;
+        vertices.push(0,profile[j][2],0);
+        for (let i=0;i<n;i++) {
+          const a=j*n+i,b=j*n+(i+1)%n;
+          if (j===0) indices.push(center,a,b);
+          else indices.push(center,b,a);
+        }
+      }
+    }
+    const g=new T.BufferGeometry();
+    g.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
+    g.setIndex(indices);
+    g.computeVertexNormals();
+    return new T.Mesh(g,mat);
+  }
+
+  function makeBin(x,z) {
+    const group=new T.Group();
+    group.position.set(x,0,z);
+    scene.add(group);
+    const body=shell([
+      [.500,.434,.045,.069],[.516,.450,.085,.074],[.650,.573,1.30,.102],
+      [.655,.577,RIM,.104],[.627,.551,RIM,.087],[.621,.546,1.28,.085],
+      [.490,.425,BASE,.055]
+    ],plastic);
+    const foot=shell([
+      [.485,.418,.035,.065],[.512,.447,.055,.073],[.515,.449,.078,.073],
+      [.499,.434,BASE,.068]
+    ],thick,{caps:true});
+    foot.castShadow=true;
+    const collar=shell([
+      [.644,.567,1.22,.102],[.689,.612,1.23,.108],[.709,.631,1.258,.115],
+      [.709,.631,1.366,.115],[.686,.611,1.391,.105],[.631,.553,1.391,.086],
+      [.621,.544,1.370,.083],[.629,.552,1.25,.089]
+    ],thick,{loop:true});
+    group.add(body,foot,collar);
+    const parts=[body,foot,collar];
+
+    for (const side of [-1,1]) {
+      const rib=shell([
+        [.019,.015,-.56,.010],[.031,.018,-.52,.014],
+        [.026,.017,.51,.012],[.016,.014,.55,.009]
+      ],thick,{caps:true});
+      rib.position.set(side*.37,.65,.516);
+      rib.rotation.set(.10,0,-side*.067);
+      group.add(rib);
+      parts.push(rib);
+    }
+    const detail=shell([
+      [.097,.016,-.106,.012],[.119,.022,-.076,.017],
+      [.146,.023,.055,.017],[.140,.018,.08,.014]
+    ],plastic,{caps:true});
+    detail.position.set(0,1.147,.567);
+    detail.rotation.x=.10;
+    group.add(detail);
+
+    const hinge=new T.Group();
+    hinge.position.set(0,1.413,-.585);
+    group.add(hinge);
+    const lid=shell([
+      [.678,.598,0,.107],[.702,.621,.024,.115],[.697,.614,.104,.113],
+      [.635,.551,.148,.102],[.539,.457,.163,.084]
+    ],thick,{caps:true});
+    lid.position.z=.585;
+    hinge.add(lid);
+    parts.push(detail,lid);
+    return {x,z,hinge,parts,papers:[]};
+  }
+
+  function drawing(w,h) {
+    const c=document.createElement('canvas');
+    c.width=w; c.height=h;
+    return [c,c.getContext('2d')];
+  }
+
+  function artwork(b,title,n,page=0) {
+    const [c,g]=drawing(700,565);
+    g.fillStyle=[b.color,'#275982','#a54b30'][page%3];
+    g.fillRect(0,0,700,565);
+    g.fillStyle='#e8bc7a';
+    g.beginPath();
+    g.arc(155+((n+page)%3)*155,160,65,0,Math.PI*2);
+    g.fill();
+    g.lineWidth=3;
+    g.strokeStyle='#efe7ce';
+    for (let i=0;i<3;i++) {
+      g.beginPath();
+      g.moveTo(48+i*87,455);
+      g.bezierCurveTo(281+i*80,407,368+i*58,193,310+i*83,78);
+      g.stroke();
+    }
+    g.fillStyle='#f5edde';
+    g.font='bold 64px system-ui,sans-serif';
+    g.fillText(title,52,330,596);
+    g.font='24px monospace';
+    g.fillText(`PAPER ARCHIVE / ${String(n).padStart(2,'0')}.${page+1}`,54,376);
+    return c;
+  }
+
+  function drawCover(ctx,img) {
+    const x=512*.11,y=736*.28,w=512*.78,h=736*.44;
+    const iw=img.naturalWidth||img.width,ih=img.naturalHeight||img.height;
+    if (!iw||!ih) return;
+    const scale=Math.min(w/iw,h/ih);
+    const dw=iw*scale,dh=ih*scale;
+    ctx.fillStyle='#e9e5dc';
+    ctx.fillRect(x,y,w,h);
+    ctx.drawImage(img,x+(w-dw)/2,y+(h-dh)/2,dw,dh);
+  }
+
+  function paperMaterial(title,n,cover,ink) {
+    const [c,g]=drawing(512,736);
+    g.fillStyle='#eeece5'; g.fillRect(0,0,512,736);
+    g.strokeStyle='#554e3922'; g.beginPath();
+    for (let x=13;x<512;x+=26) {g.moveTo(x,0);g.lineTo(x,736);}
+    for (let y=13;y<736;y+=26) {g.moveTo(0,y);g.lineTo(512,y);}
+    g.stroke();
+    drawCover(g,cover);
+    g.fillStyle='#25221e';
+    g.font='italic 43px Georgia,system-ui,serif';
+    g.fillText(title,56,165,400);
+    g.font='17px monospace';
+    g.fillText(`ARCHIVE / FIG. ${String(n).padStart(2,'0')}`,56,583);
+
+    const map=new T.CanvasTexture(c);
+    map.colorSpace=T.SRGBColorSpace;
+    map.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+    const mat=new T.MeshStandardMaterial({map,side:T.DoubleSide,roughness:1});
+    mat.onBeforeCompile=shader=>{
+      shader.uniforms.uInk=ink;
+      shader.fragmentShader='uniform float uInk;\n'+shader.fragmentShader;
+      shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',
+        `#include <map_fragment>
+         diffuseColor.rgb = mix(vec3(.88,.875,.86), diffuseColor.rgb,
+           uInk * (gl_FrontFacing ? 1.0 : 0.0));`);
+    };
+    return mat;
+  }
+
+  function loadCover(p) {
+    // 先保留可用的占位封面；真实图加载成功后再同时更新纹理和海报。
+    const sources=[...new Set([p.work.cover,p.images[0]].filter(Boolean))];
+    function attempt(index) {
+      if (index>=sources.length) return;
+      const src=sources[index],img=new Image();
+      // 跨域图必须由服务器允许 CORS，否则不能安全上传为 WebGL 纹理。
+      const url=new URL(src,document.baseURI);
+      if (/^https?:$/.test(url.protocol)&&url.origin!==location.origin)
+        img.crossOrigin='anonymous';
+      img.onload=()=>{
+        const tex=p.material.map;
+        drawCover(tex.image.getContext('2d'),img);
+        tex.needsUpdate=true;
+        p.coverURL=src;
+        if (active===p&&!sheet.hidden) {
+          const video=media.querySelector('video');
+          if (video) video.poster=src;
+        }
+      };
+      img.onerror=()=>{
+        console.warn('纸面封面无法加载：',src);
+        attempt(index+1);
+      };
+      img.src=src;
+    }
+    attempt(0);
+  }
+
+  // 非周期的宽折面和局部搭接；不使用整排折线。
+  const form=[
+    [-.56,-.49,.20],[-.22,-.39,.46],[.10,-.25,.59],[.25,-.02,.72],[.53,-.17,.32],
+    [-.86,-.37,-.05],[-.53,-.51,.19],[-.16,-.68,.28],[.31,-.58,.40],[.78,-.37,.17],
+    [-.95,.10,-.22],[-.61,.03,-.04],[-.17,-.05,-.39],[.45,.02,-.42],[.77,.03,.08],
+    [-.72,.58,.04],[-.46,.50,-.16],[.04,.51,-.35],[.57,.41,-.09],[.74,.37,.33],
+    [-.45,.38,.36],[-.16,.41,.51],[.07,.83,.23],[.36,.47,.45],[.41,.12,.60]
+  ];
+
+  function makePaperShape(g,seed,ballRadius) {
+    const uv=g.attributes.uv;
+    const packed=new Float32Array(uv.count*3);
+    const half=new Float32Array(packed.length),open=new Float32Array(packed.length);
+    const tabWeight=new Float32Array(uv.count);
+    const nodes=form.map(([x,y,z],i)=>{
+      const col=i%5,row=Math.floor(i/5);
+      return {
+        u:col/4+(col===0||col===4?0:.068*Math.sin(i*2.31+.7)),
+        v:row/4+(row===0||row===4?0:.072*Math.cos(i*1.83+.4)),
+        x:x+.025*Math.sin(seed*1.73+i),
+        y:y+.022*Math.cos(seed*1.51+i*2),
+        z:z+.033*Math.sin(seed*1.28+i*2.19)
+      };
+    });
+    const tris=[],slash=[0,1,1,0,1,0,0,1,0,0,1,0,1,0,0,1];
+    for (let y=0;y<4;y++) for (let x=0;x<4;x++) {
+      const i=y*5+x,[a,b,c,d]=[nodes[i],nodes[i+1],nodes[i+5],nodes[i+6]];
+      if (slash[y*4+x]) tris.push([a,b,d],[a,d,c]);
+      else tris.push([a,b,c],[b,d,c]);
+    }
+    const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
+    for (let i=0;i<uv.count;i++) {
+      const u=uv.getX(i),v=uv.getY(i),k=i*3;
+      for (const [a,b,c] of tris) {
+        const ux=b.u-a.u,uy=b.v-a.v,vx=c.u-a.u,vy=c.v-a.v;
+        const dx=u-a.u,dy=v-a.v,det=ux*vy-uy*vx;
+        const wb=(dx*vy-dy*vx)/det,wc=(ux*dy-uy*dx)/det,wa=1-wb-wc;
+        if (Math.min(wa,wb,wc)<-1e-6) continue;
+        packed[k]=wa*a.x+wb*b.x+wc*c.x;
+        packed[k+1]=wa*a.y+wb*b.y+wc*c.y;
+        packed[k+2]=wa*a.z+wb*b.z+wc*c.z+.17*(27*wa*wb*wc)*S(u,.34,.86);
+        break;
+      }
+      for (let a=0;a<3;a++) {
+        min[a]=Math.min(min[a],packed[k+a]);
+        max[a]=Math.max(max[a],packed[k+a]);
+      }
+      const x=2*u-1,y=2*v-1;
+      open[k]=x*W/2;
+      open[k+1]=y*H/2;
+      open[k+2]=S(Math.abs(x),.67,1)*S(Math.abs(y),.63,1)*(x*y>0?.045:-.026);
+      tabWeight[i]=S(u,.48,.72)*(1-S(u,.83,1))*(1-S(v,.02,.34));
+    }
+    let radius=0;
+    for (let k=0;k<packed.length;k+=3) {
+      for (let a=0;a<3;a++) packed[k+a]-=(min[a]+max[a])/2;
+      radius=Math.max(radius,Math.hypot(packed[k],packed[k+1],packed[k+2]));
+    }
+    const scale=ballRadius*1.06/Math.max(radius,.001);
+    for (let i=0;i<uv.count;i++) {
+      const k=i*3,lip=tabWeight[i];
+      for (let a=0;a<3;a++) packed[k+a]*=scale;
+      half[k]=lerp(packed[k],open[k],.20+.16*lip);
+      half[k+1]=lerp(packed[k+1],open[k+1],.19+.13*lip);
+      half[k+2]=packed[k+2]*.87+.08*lip;
+    }
+    return {packed,half,open,tabWeight};
+  }
+
+  function deform(p,t) {
+    if (p.lastFold===t) return;
+    p.lastFold=t;
+    const g=p.geometry,pos=g.attributes.position;
+    const {packed,half,open,tabWeight}=p.shape;
+    const a=S(t,.03,.49),b=S(t,.43,1);
+    const peel=S(t,.05,.26)*(1-S(t,.26,.59));
+    for (let i=0;i<pos.count;i++) {
+      const k=i*3;
+      pos.setXYZ(i,
+        lerp(lerp(packed[k],half[k],a),open[k],b),
+        lerp(lerp(packed[k+1],half[k+1],a),open[k+1],b),
+        lerp(lerp(packed[k+2],half[k+2],a),open[k+2],b)+.08*peel*tabWeight[i]
+      );
+    }
+    p.ink.value=S(t,.58,.96);
+    pos.needsUpdate=true;
+    g.computeVertexNormals();
+    g.computeBoundingSphere();
+  }
+
+  const overview={x:0,y:3,z:8,ay:1.65,az:0};
+  const view={...overview},shot={lift:0,travel:0,fold:0};
+  const release=new T.Vector3();
+  let current=null,active=null,drop=null,mode='overview',busy=false,closing=false;
+
+  function tag(text,cls,fn) {
+    const button=document.createElement('button');
+    button.type='button';
+    button.textContent=text; button.className=cls; button.onclick=fn;
+    labels.append(button);
+    return button;
+  }
+
+  const bins=[
+    ['长幅档案','long','#b52d26'],
+    ['动态影像','video','#237353'],
+    ['视觉样张','gallery','#48369c']
+  ].map(([name,type,color],i)=>{
+    const b=makeBin((i-1)*1.99,i===1?-.42:.27);
+    Object.assign(b,{name,type,color});
+    b.tag=tag(name,'tag',()=>openBin(b));
+
+    const works=WORKS[type]??[];
+    const cols=Math.max(1,Math.ceil(Math.sqrt(works.length)));
+    const rows=Math.max(1,Math.ceil(works.length/cols));
+    const cellX=.94/cols,cellZ=.80/rows;
+    const radius=Math.min(R,.47*Math.min(cellX,cellZ));
+
+    works.forEach((work,j)=>{
+      const n=j+1,seed=(i+1)*1000+n,ink={value:0};
+      const title=work.title||`${name} / ${String(n).padStart(2,'0')}`;
+      const images=(work.images??[]).filter(src=>typeof src==='string'&&src.trim());
+      const cover=artwork(b,title,n),fallback=cover.toDataURL();
+      const g=new T.PlaneGeometry(W,H,76,96);
+      g.attributes.position.setUsage(T.DynamicDrawUsage);
+      const p=new T.Mesh(g,paperMaterial(title,n,cover,ink));
+      Object.assign(p,{b,n,work,title,images,ink,radius,fallback,coverURL:fallback,
+        shape:makePaperShape(g,seed,radius)});
+
+      const row=Math.floor(j/cols),col=j%cols;
+      const itemsInRow=Math.min(cols,works.length-row*cols);
+      p.position.set(
+        b.x+(col-(itemsInRow-1)/2)*cellX,
+        BASE+radius,
+        b.z+((rows-1)/2-row)*cellZ
+      );
+      p.rotation.set(.36+(j%3)*.19,.54+j*.68,j%2?-.42:-.23);
+      p.home=p.position.clone();
+      p.homeQ=p.quaternion.clone();
+      p.castShadow=p.receiveShadow=true;
+      deform(p,0);
+      scene.add(p);
+      b.papers.push(p);
+      p.pick=tag(n,'tag pick',()=>takePaper(p));
+      p.pick.setAttribute('aria-label',`展开作品 ${n}：${title}`);
+      loadCover(p);
+    });
+    return b;
+  });
+
+  function controls() {
+    for (const b of bins) {
+      b.tag.hidden=busy||mode!=='overview';
+      for (const p of b.papers) p.pick.hidden=busy||mode!=='bin'||b!==current;
+    }
+    $('back').hidden=busy||mode!=='bin';
+    $('hint').textContent=drop?'纸团正在落回桶里…':busy?'':({
+      overview:'选择一个桶或项目标签',
+      bin:current?.papers.length?'点击纸团或编号，取出作品':'这个项目暂时没有作品',
+      reading:''
+    })[mode];
+    canvas.style.cursor='';
+  }
+
+  function openBin(b) {
+    if (!b||busy||mode!=='overview') return;
+    current=b; busy=true; controls();
+    gsap.timeline({onComplete(){
+      mode='bin'; busy=false; controls();
+      (b.papers[0]?.pick??$('back')).focus();
+    }})
+      .to(b.hinge.rotation,{x:-1.97,duration:time(.52),ease:'back.out(1.1)'})
+      .to(view,{x:b.x,y:2.65,z:b.z+4.65,ay:1,az:b.z,
+        duration:time(.70),ease:'power3.inOut'},reduced?0:.15);
+  }
+
+  function back() {
+    if (busy||mode!=='bin') return;
+    const b=current;
+    busy=true; controls();
+    gsap.timeline({onComplete(){
+      current=null; mode='overview'; busy=false; controls(); b.tag.focus();
+    }})
+      .to(view,{...overview,duration:time(.65),ease:'power3.inOut'})
+      .to(b.hinge.rotation,{x:0,duration:time(.37),ease:'power2.inOut'},reduced?0:.31);
+  }
+  $('back').onclick=back;
+
+  function takePaper(p) {
+    if (busy||mode!=='bin'||p.b!==current) return;
+    active=p; busy=true; controls();
+    gsap.timeline({onComplete(){
+      pose(); mode='reading'; busy=false; controls(); showMedia(p);
+    }})
+      .to(shot,{lift:1,duration:time(.33),ease:'power2.out'})
+      .to(shot,{travel:1,duration:time(.59),ease:'power2.inOut'})
+      .to(shot,{fold:1,duration:time(.84),ease:'none'},reduced?'>':'-=0.12');
+  }
+
+  function closePaper() {
+    if (busy||mode!=='reading') return;
+    const p=active,b=p.b;
+    // 多团时选离原落点最近的邻纸；单团时直接落向桶底。
+    let neighbor=null,best=Infinity;
+    for (const m of b.papers) {
+      if (m===p) continue;
+      const d=(m.position.x-p.home.x)**2+(m.position.z-p.home.z)**2;
+      if (d<best) {best=d;neighbor=m;}
+    }
+    if (neighbor) {
+      const dx=b.x-neighbor.position.x,dz=b.z-neighbor.position.z;
+      const len=Math.hypot(dx,dz);
+      const offset=Math.min(p.radius*.74,len);
+      release.set(neighbor.position.x+(len?dx/len*offset:0),1.77,
+        neighbor.position.z+(len?dz/len*offset:0));
+    } else {
+      release.set(p.home.x,1.77,p.home.z);
+    }
+
+    busy=true; closing=true;
+    media.querySelector('video')?.pause();
+    gsap.killTweensOf(sheet);
+    gsap.timeline({onComplete(){pose();startDrop(p);}})
+      .to(sheet,{opacity:0,duration:time(.13),onComplete(){
+        sheet.hidden=true; media.replaceChildren();
+      }})
+      .to(shot,{fold:0,duration:time(.57),ease:'none'})
+      .to(shot,{travel:0,duration:time(.36),ease:'power2.inOut'});
+  }
+  $('close').onclick=closePaper;
+
+  function startDrop(p) {
+    if (reduced) {
+      p.position.copy(p.home); p.quaternion.copy(p.homeQ); finishDrop(p); return;
+    }
+    const b=p.b,world=new C.World({gravity:new C.Vec3(0,-9.81,0)});
+    world.allowSleep=true;
+    world.solver.iterations=16;
+    const paper=new C.Material('paper'),bucket=new C.Material('bucket');
+    world.addContactMaterial(new C.ContactMaterial(paper,paper,{friction:.46,restitution:.42}));
+    world.addContactMaterial(new C.ContactMaterial(paper,bucket,{friction:.62,restitution:.12}));
+
+    function box(x,y,z,hx,hy,hz,axis,angle=0) {
+      const body=new C.Body({mass:0,material:bucket});
+      body.addShape(new C.Box(new C.Vec3(hx,hy,hz)));
+      body.position.set(b.x+x,y,b.z+z);
+      if (axis) body.quaternion.setFromAxisAngle(axis,angle);
+      world.addBody(body);
+    }
+    box(0,BASE-.04,0,.65,.04,.58);
+    const h=RIM-BASE,mid=(BASE+RIM)/2,thickness=.034;
+    const dx=.627-.490,dz=.551-.425;
+    const ax=Math.atan2(dx,h),az=Math.atan2(dz,h);
+    for (const s of [-1,1]) {
+      box(s*((.627+.490)/2+thickness*Math.cos(ax)),mid-thickness*Math.sin(ax),0,
+        thickness,Math.hypot(h,dx)/2,.60,new C.Vec3(0,0,1),-s*ax);
+      box(0,mid-thickness*Math.sin(az),s*((.551+.425)/2+thickness*Math.cos(az)),
+        .68,Math.hypot(h,dz)/2,thickness,new C.Vec3(1,0,0),s*az);
+    }
+    const items=b.papers.map(mesh=>{
+      const body=new C.Body({mass:.08,material:paper,linearDamping:.41,
+        angularDamping:.64,allowSleep:true,sleepSpeedLimit:.14,sleepTimeLimit:.24});
+      body.addShape(new C.Sphere(mesh.radius));
+      body.position.set(...mesh.position.toArray());
+      body.quaternion.set(...mesh.quaternion.toArray());
+      if (mesh===p) {
+        body.velocity.set(0,-.32,0);
+        body.angularVelocity.set(.63,-.32,.75);
+      }
+      world.addBody(body);
+      return {body,mesh};
+    });
+    active=null; closing=false;
+    shot.lift=shot.travel=shot.fold=0;
+    drop={world,items,p,elapsed:0};
+    controls();
+  }
+
+  function finishDrop(p) {
+    for (const m of p.b.papers) {
+      m.home.copy(m.position);
+      m.homeQ.copy(m.quaternion);
+    }
+    active=drop=null; closing=false;
+    shot.lift=shot.travel=shot.fold=0;
+    mode='bin'; busy=false; controls(); p.pick.focus();
+  }
+
+  function stepDrop(dt) {
+    if (!drop||dt<=0) return;
+    drop.elapsed+=dt;
+    drop.world.step(1/120,dt,6);
+    for (const {body,mesh} of drop.items) {
+      const v=body.position,q=body.quaternion;
+      mesh.position.set(v.x,v.y,v.z);
+      mesh.quaternion.set(q.x,q.y,q.z,q.w);
+    }
+    if ((drop.elapsed>.55&&drop.items.every(({body})=>body.sleepState===C.Body.SLEEPING))
+        ||drop.elapsed>3.2) finishDrop(drop.p);
+  }
+
+  function previewImage(src,alt,fallback) {
+    const img=new Image();
+    img.alt=alt;
+    img.onerror=()=>{
+      img.onerror=null;
+      img.alt=`${alt}（原图加载失败，显示占位图）`;
+      img.src=fallback;
+    };
+    img.src=src;
+    return img;
+  }
+
+  function showMedia(p) {
+    const {b,n,title,work,images}=p;
+    $('title').textContent=title;
+    for (const attr of ['tabindex','role','aria-label']) media.removeAttribute(attr);
+
+    if (b.type==='long') {
+      const stack=document.createElement('div');
+      const segments=images.length?images:[
+        p.coverURL,...[1,2,3,4].map(i=>artwork(b,title,n,i).toDataURL())
+      ];
+      segments.forEach((src,i)=>{
+        stack.append(previewImage(src,`${title} · 第 ${i+1} 段`,p.fallback));
+      });
+      media.tabIndex=0;
+      media.setAttribute('role','region');
+      media.setAttribute('aria-label',`${title}，向下滚动阅读`);
+      media.replaceChildren(stack);
+    } else if (b.type==='video') {
+      const v=document.createElement('video');
+      v.controls=true; v.playsInline=true; v.preload='none'; v.poster=p.coverURL;
+      v.setAttribute('aria-label',title);
+      v.onerror=()=>{
+        if (!media.contains(v)) return;
+        const message=document.createElement('p');
+        message.className='message';
+        message.textContent='视频无法加载。请检查文件路径或视频编码。';
+        media.replaceChildren(message);
+        $('close').focus();
+      };
+      media.replaceChildren(v);
+      v.src=work.video||VIDEO_DEMO;
+    } else {
+      const gallery=document.createElement('div');
+      gallery.className='gallery';
+      gallery.innerHTML=`<div class="slide"></div><div class="pager">
+        <button type="button" aria-label="上一张">←</button>
+        <span aria-live="polite"></span>
+        <button type="button" aria-label="下一张">→</button></div>`;
+      const slide=gallery.querySelector('.slide'),count=gallery.querySelector('span');
+      const [prev,next]=gallery.querySelectorAll('button');
+      const slides=images.length?images:[
+        p.coverURL,...[1,2].map(i=>artwork(b,title,n,i).toDataURL())
+      ];
+      let index=0;
+      function update() {
+        slide.replaceChildren(previewImage(slides[index],`${title} · 图 ${index+1}`,p.fallback));
+        count.textContent=`${index+1} / ${slides.length}`;
+      }
+      prev.onclick=()=>{index=(index+slides.length-1)%slides.length;update();};
+      next.onclick=()=>{index=(index+1)%slides.length;update();};
+      if (slides.length===1) prev.hidden=next.hidden=true;
+      update();
+      media.replaceChildren(gallery);
+    }
+    sheet.hidden=false; media.scrollTop=0;
+    gsap.fromTo(sheet,{opacity:0},{opacity:1,duration:time(.16)});
+    $('close').focus();
+  }
+
+  addEventListener('keydown',e=>{
+    if (e.key==='Escape'&&!busy) {
+      if (mode==='reading') closePaper();
+      else if (mode==='bin') back();
+    }
+    if (e.key!=='Tab'||sheet.hidden) return;
+    const items=[...sheet.querySelectorAll('button:not([hidden]),[tabindex="0"],video[controls]')];
+    const first=items[0],last=items.at(-1);
+    if (e.shiftKey&&document.activeElement===first) {
+      e.preventDefault(); last.focus();
+    } else if (!e.shiftKey&&document.activeElement===last) {
+      e.preventDefault(); first.focus();
+    }
+  });
+
+  const owners=new Map(bins.flatMap(b=>[...b.parts,...b.papers].map(m=>[m,b])));
+  const targets=[...owners.keys()],ray=new T.Raycaster(),pointer=new T.Vector2();
+  function hit(e) {
+    if (busy||mode==='reading') return null;
+    const r=canvas.getBoundingClientRect();
+    pointer.set(2*(e.clientX-r.left)/r.width-1,1-2*(e.clientY-r.top)/r.height);
+    ray.setFromCamera(pointer,camera);
+    return ray.intersectObjects(mode==='bin'?current.papers:targets,false)[0]?.object;
+  }
+  canvas.addEventListener('pointermove',e=>{canvas.style.cursor=hit(e)?'pointer':'';});
+  canvas.addEventListener('click',e=>{
+    const m=hit(e);
+    if (!m) return;
+    if (mode==='bin') takePaper(m);
+    else openBin(owners.get(m));
+  });
+
+  const distance=2.9;
+  const projected=new T.Vector3(),target=new T.Vector3(),top=new T.Vector3();
+  const tilted=new T.Quaternion(),nearQ=new T.Quaternion(),axis=new T.Vector3(0,0,1);
+  let sheetScale=1,lastFrame=null;
+
+  function resize() {
+    camera.aspect=innerWidth/innerHeight;
+    camera.fov=Math.max(40,radToDeg(2*Math.atan(.40/camera.aspect)));
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth,innerHeight);
+    const px=innerHeight/(2*distance*Math.tan(degToRad(camera.fov/2)));
+    sheetScale=Math.min(1,innerWidth*.91/(W*px),innerHeight*.89/(H*px));
+    sheet.style.width=`${W*sheetScale*px}px`;
+    sheet.style.height=`${H*sheetScale*px}px`;
+  }
+
+  function place(el,x,y,z) {
+    if (el.hidden) return;
+    projected.set(x,y,z).project(camera);
+    el.style.left=`${(projected.x+1)*innerWidth/2}px`;
+    el.style.top=`${(1-projected.y)*innerHeight/2}px`;
+  }
+
+  function pose() {
+    if (!active) return;
+    const p=active;
+    top.set(p.home.x,1.77,p.home.z);
+    if (closing) top.copy(release);
+    camera.localToWorld(target.set(0,0,-distance));
+    p.position.copy(p.home).lerp(top,shot.lift).lerp(target,shot.travel);
+    p.position.y+=Math.sin(Math.PI*shot.travel)*.10;
+    tilted.setFromAxisAngle(axis,-.22*(1-S(shot.fold,.15,.93)));
+    nearQ.copy(camera.quaternion).multiply(tilted);
+    p.quaternion.copy(p.homeQ).slerp(nearQ,shot.travel);
+    p.scale.setScalar(lerp(1,sheetScale,S(shot.fold,.24,1)));
+    deform(p,shot.fold);
+  }
+
+  addEventListener('resize',resize);
+  resize();
+  controls();
+  renderer.setAnimationLoop(now=>{
+    const dt=lastFrame===null?0:Math.min(.05,(now-lastFrame)/1000);
+    lastFrame=now;
+    stepDrop(dt);
+    camera.position.set(view.x,view.y,view.z);
+    camera.lookAt(view.x,view.ay,view.az);
+    camera.updateMatrixWorld();
+    pose();
+    for (const b of bins) {
+      place(b.tag,b.x,.91,b.z+.60);
+      for (const p of b.papers)
+        place(p.pick,p.position.x,p.position.y+p.radius*.80,p.position.z+p.radius);
+    }
+    renderer.render(scene,camera);
+  });
+}
+</script>
+</body>
+</html>
+
+							<script>
+                            	
+							</script>
+                        </body>
+                        </html>
+                    
